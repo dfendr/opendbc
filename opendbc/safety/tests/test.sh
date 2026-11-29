@@ -8,7 +8,7 @@ source ../../../setup.sh
 
 # TODO: get UBSan and coverage without running the tests twice.
 # Run UBSan separately so its checks do not count as coverage branches.
-SAFETY_COVERAGE=0 python -m unittest discover -s .
+SAFETY_COVERAGE=0 unittest-parallel --level class -j4 -s .
 
 # reset coverage data, including metadata from previous builds
 rm -f ./libsafety/*.gcda ./libsafety/*.gcno

@@ -6,7 +6,6 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.fingerprints import FW_VERSIONS
 from opendbc.car.fw_versions import FW_QUERY_CONFIGS
 from opendbc.car.interfaces import CarInterfaceBase, get_interface_attr
-from opendbc.car.values import PLATFORMS
 from opendbc.testing import Fuzzy, fuzzy_test
 
 ALL_ECUS = tuple(sorted({ecu for ecus in FW_VERSIONS.values() for ecu in ecus} |
@@ -126,5 +125,8 @@ class TestCarInterfaces(unittest.TestCase):
     assert len(none_brands_in_ret) == 0, f'Brands with None values in ignore_none=True result: {none_brands_in_ret}'
 
 
-for car_name in sorted(PLATFORMS):
-  setattr(TestCarInterfaces, f'test_car_interfaces_{car_name}', _make_car_test(car_name))
+# Split by brand so class-level parallel runners can distribute car interface tests across workers.
+for _brand, _brand_cars in sorted(get_interface_attr('CAR').items()):
+  _cls_name = f'TestCarInterfaces_{_brand}'
+  _attrs = {f'test_car_interfaces_{car_name}': _make_car_test(car_name) for car_name in sorted(_brand_cars)}
+  globals()[_cls_name] = type(_cls_name, (unittest.TestCase,), _attrs)
