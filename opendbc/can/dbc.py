@@ -62,22 +62,46 @@ class Signal:
   checksum_fields: tuple['Signal', ...] = ()
   max_counter: int = field(init=False)  # a counter's last value before it wraps to 0
   counter_shift: int = 0  # where this signal's bits go in a counter split across signals
+  _set_ops: tuple[tuple[int, int, int, int, int], ...] = field(init=False, repr=False)
+  _get_ops: tuple[tuple[int, int, int, int], ...] = field(init=False, repr=False)
 
   def __post_init__(self):
     self.max_counter = (1 << self.size) - 1
 
-  def get_raw_value(self, dat: bytes | bytearray) -> int:
-    ret = 0
+    set_ops = []
+    i = self.lsb // 8
+    bits = self.size
+    step = 1 if self.is_little_endian else -1
+    while i >= 0 and bits > 0:
+      shift = self.lsb % 8 if (self.lsb // 8) == i else 0
+      size = min(bits, 8 - shift)
+      val_mask = (1 << size) - 1
+      clear_mask = ~(val_mask << shift) & 0xFF
+      set_ops.append((i, shift, val_mask, clear_mask, size))
+      bits -= size
+      i += step
+    self._set_ops = tuple(set_ops)
+
+    get_ops = []
     i = self.msb // 8
     bits = self.size
-    while 0 <= i < len(dat) and bits > 0:
+    step = -1 if self.is_little_endian else 1
+    while i >= 0 and bits > 0:
       lsb = self.lsb if (self.lsb // 8) == i else i * 8
       msb = self.msb if (self.msb // 8) == i else (i + 1) * 8 - 1
       size = msb - lsb + 1
-      d = (dat[i] >> (lsb - (i * 8))) & ((1 << size) - 1)
-      ret |= d << (bits - size)
+      get_ops.append((i, lsb - i * 8, (1 << size) - 1, bits - size))
       bits -= size
-      i = i - 1 if self.is_little_endian else i + 1
+      i += step
+    self._get_ops = tuple(get_ops)
+
+  def get_raw_value(self, dat: bytes | bytearray) -> int:
+    ret = 0
+    n = len(dat)
+    for i, rshift, mask, lshift in self._get_ops:
+      if i >= n:
+        break
+      ret |= ((dat[i] >> rshift) & mask) << lshift
     return ret
 
 
@@ -87,6 +111,8 @@ class Msg:
   address: int
   size: int
   sigs: dict[str, Signal]
+  counter_sigs: tuple[Signal, ...] = ()
+  checksum_sigs: tuple[Signal, ...] = ()
 
 
 @dataclass
@@ -191,12 +217,15 @@ class DBC:
         val_def = " ".join(words).strip()
         self.vals.append(Val(sgname, val_addr, val_def))
     for addr, sigs in signals_temp.items():
-      self.msgs[addr].sigs = sigs
+      msg = self.msgs[addr]
+      msg.sigs = sigs
       if checksum_state and checksum_state.checksum_fields and addr in checksum_state.checksum_fields:
         fields = tuple(sigs[name] for name in checksum_state.checksum_fields[addr])
         for sig in sigs.values():
           if sig.calc_checksum:
             sig.checksum_fields = fields
+      msg.counter_sigs = tuple(s for s in sigs.values() if s.type == SignalType.COUNTER or s.name == "COUNTER")
+      msg.checksum_sigs = tuple(s for s in sigs.values() if s.calc_checksum)
 
 
 # ***** checksum functions *****
