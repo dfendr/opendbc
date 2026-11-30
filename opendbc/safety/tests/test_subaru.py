@@ -106,6 +106,26 @@ class TestSubaruGen1TorqueStockLongitudinalSafety(TestSubaruStockLongitudinalSaf
   TX_MSGS = lkas_tx_msgs(SUBARU_MAIN_BUS)
 
 
+class TestSubaruGen1HybridTorqueSafety(TestSubaruTorqueSafetyBase):
+  DBC = "subaru_global_2020_hybrid_generated"
+  SAFETY_PARAM = SubaruSafetyFlags.HYBRID
+
+  # no ES_Distance to cancel cruise
+  TX_MSGS = [m for m in lkas_tx_msgs(SUBARU_MAIN_BUS) if m[0] != SubaruMsg.ES_Distance]
+
+  def _user_brake_msg(self, brake):
+    values = {"Brake": brake}
+    return self.packer.make_can_msg_safety("Brake_Hybrid", SUBARU_ALT_BUS, values)
+
+  def _user_gas_msg(self, gas):
+    values = {"Throttle_Pedal": gas}
+    return self.packer.make_can_msg_safety("Throttle_Hybrid", SUBARU_ALT_BUS, values)
+
+  def _pcm_status_msg(self, enable):
+    values = {"Cruise_Activated": enable}
+    return self.packer.make_can_msg_safety("Cruise_Status_2", SUBARU_ALT_BUS, values)
+
+
 class TestSubaruGen2TorqueSafetyBase(TestSubaruTorqueSafetyBase):
   ALT_MAIN_BUS = SUBARU_ALT_BUS
 
