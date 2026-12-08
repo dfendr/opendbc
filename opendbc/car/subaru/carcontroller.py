@@ -123,6 +123,10 @@ class CarController(CarControllerBase, SnGCarController):
           if not (self.CP.flags & SubaruFlags.HYBRID):
             bus = CanBus.alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else CanBus.main
             can_sends.append(subarucan.create_es_distance(self.packer, CS.es_distance_msg["COUNTER"] + 1, CS.es_distance_msg, bus, pcm_cancel_cmd))
+          elif self.frame % 2 == 0 and not CS.out.standstill:
+            # hybrids: fake a brake press to EyeSight, at its 50 Hz rate
+            # not stopped: EyeSight would release its hold and the car creeps
+            can_sends.append(subarucan.create_brake_pedal_hybrid(self.packer, CS.brake_pedal_hybrid_msg))
 
       if self.CP.flags & SubaruFlags.DISABLE_EYESIGHT:
         # Tester present (keeps eyesight disabled)

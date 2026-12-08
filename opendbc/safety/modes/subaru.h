@@ -32,6 +32,7 @@
 #define MSG_SUBARU_Cruise_Status_2       0x27U
 #define MSG_SUBARU_Throttle_Hybrid       0x168U
 #define MSG_SUBARU_Brake_Hybrid          0x226U
+#define MSG_SUBARU_Brake_Pedal_Hybrid    0x147U
 
 #define MSG_SUBARU_ES_LKAS               0x122U
 #define MSG_SUBARU_ES_Distance           0x221U
@@ -185,6 +186,13 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
     violation = (cruise_throttle != (uint32_t)SUBARU_LONG_LIMITS.inactive_gas) || !cruise_cancel;
   }
 
+  // hybrids cancel cruise by showing EyeSight a brake press: only allow that,
+  // and only while moving: at a stop EyeSight would release its hold
+  if (msg->addr == MSG_SUBARU_Brake_Pedal_Hybrid) {
+    bool brake_pressed = GET_BIT(msg, 12U) && GET_BIT(msg, 13U);
+    violation = !brake_pressed || !safety.vehicle_moving;
+  }
+
   if (violation) {
     tx = false;
   }
@@ -209,9 +217,10 @@ static safety_config subaru_init(uint16_t param) {
     SUBARU_STOP_AND_GO_TX_MSGS
   };
 
-  // hybrids can't send ES_Distance to cancel cruise
+  // hybrids have no ES_Distance: cancel with a brake press to EyeSight
   static const CanMsg SUBARU_HYBRID_TX_MSGS[] = {
     SUBARU_BASE_TX_MSGS(SUBARU_MAIN_BUS, MSG_SUBARU_ES_LKAS)
+    {MSG_SUBARU_Brake_Pedal_Hybrid, SUBARU_CAM_BUS, 3, .check_relay = false},
   };
 
   const uint16_t SUBARU_PARAM_GEN2 = 1;

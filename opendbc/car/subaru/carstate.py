@@ -144,6 +144,9 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
 
     if not (self.CP.flags & SubaruFlags.HYBRID):
       self.es_distance_msg = copy.copy(cp_es_distance.vl["ES_Distance"])
+    else:
+      # copied to EyeSight with the brake set to cancel cruise
+      self.brake_pedal_hybrid_msg = copy.copy(cp.vl["Brake_Pedal_Hybrid"])
 
     self.es_dashstatus_msg = copy.copy(cp_cam.vl["ES_DashStatus"])
     if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:
