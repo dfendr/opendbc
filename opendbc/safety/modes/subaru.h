@@ -73,6 +73,8 @@
   {.msg = {{MSG_SUBARU_Cruise_Status_2, SUBARU_ALT_BUS,  8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                    \
   {.msg = {{MSG_SUBARU_Throttle_Hybrid, SUBARU_ALT_BUS,  8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
   {.msg = {{MSG_SUBARU_Brake_Hybrid,    SUBARU_ALT_BUS,  8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},       \
+  {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
+  {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -122,6 +124,11 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     if (msg_matches(msg, MSG_SUBARU_Cruise_Status_2, SUBARU_ALT_BUS)) {
       bool cruise_engaged = GET_BIT(msg, 37U);
       pcm_cruise_check(cruise_engaged);
+    }
+
+    // cruise main switch is wired to EyeSight; read it from its dash message
+    if (msg_matches(msg, MSG_SUBARU_ES_DashStatus, SUBARU_CAM_BUS)) {
+      safety.acc_main_on = GET_BIT(msg, 49U);
     }
 
     if (msg_matches(msg, MSG_SUBARU_Brake_Hybrid, SUBARU_ALT_BUS)) {

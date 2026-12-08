@@ -157,6 +157,12 @@ class TestSubaruGen1HybridTorqueSafety(TestSubaruTorqueSafetyBase):
     values = {"Cruise_Activated": enable}
     return self.packer.make_can_msg_safety("Cruise_Status_2", SUBARU_ALT_BUS, values)
 
+  def test_acc_main_from_dash(self):
+    # cruise main comes from EyeSight's dash message
+    for cruise_on in (True, False):
+      self._rx(self.packer.make_can_msg_safety("ES_DashStatus", SUBARU_CAM_BUS, {"Cruise_On": cruise_on}))
+      self.assertEqual(cruise_on, self.safety.get_acc_main_on())
+
 
 class TestSubaruGen2TorqueSafetyBase(TestSubaruTorqueSafetyBase):
   ALT_MAIN_BUS = SUBARU_ALT_BUS
