@@ -3268,6 +3268,16 @@
     ],
     "package": "EyeSight Driver Assistance"
   },
+  "Subaru Crosstrek Hybrid 2020": {
+    "platform": "SUBARU_CROSSTREK_HYBRID",
+    "make": "Subaru",
+    "brand": "subaru",
+    "model": "Crosstrek Hybrid",
+    "year": [
+      "2020"
+    ],
+    "package": "EyeSight Driver Assistance"
+  },
   "Subaru Forester 2017-18": {
     "platform": "SUBARU_FORESTER_PREGLOBAL",
     "make": "Subaru",

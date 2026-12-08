@@ -106,7 +106,9 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def _get_params_sp(stock_cp: structs.CarParams, ret: structs.CarParamsSP, candidate, fingerprint: dict[int, dict[int, int]],
                      car_fw: list[structs.CarParams.CarFw], alpha_long: bool, is_release_sp: bool, docs: bool) -> structs.CarParamsSP:
-    stock_cp.dashcamOnly = bool(stock_cp.flags & (SubaruFlags.LKAS_ANGLE | SubaruFlags.HYBRID))
+    # Crosstrek Hybrid has hybrid safety; other hybrids don't yet
+    hybrid_unsupported = bool(stock_cp.flags & SubaruFlags.HYBRID) and candidate != CAR.SUBARU_CROSSTREK_HYBRID
+    stock_cp.dashcamOnly = bool(stock_cp.flags & SubaruFlags.LKAS_ANGLE) or hybrid_unsupported
 
     if not stock_cp.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID):
       stock_cp.autoResumeSng = True
