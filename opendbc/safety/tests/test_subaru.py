@@ -19,6 +19,7 @@ class SubaruMsg(enum.IntEnum):
   ES_DashStatus     = 0x321
   ES_LKAS_State     = 0x322
   ES_Infotainment   = 0x323
+  Brake_Pedal_Hybrid = 0x147
 
 
 SUBARU_MAIN_BUS = 0
@@ -110,8 +111,24 @@ class TestSubaruGen1HybridTorqueSafety(TestSubaruTorqueSafetyBase):
   DBC = "subaru_global_2020_hybrid_generated"
   SAFETY_PARAM = SubaruSafetyFlags.HYBRID
 
-  # no ES_Distance to cancel cruise
-  TX_MSGS = [m for m in lkas_tx_msgs(SUBARU_MAIN_BUS) if m[0] != SubaruMsg.ES_Distance]
+  # no ES_Distance: cancel with a brake press to EyeSight
+  TX_MSGS = [m for m in lkas_tx_msgs(SUBARU_MAIN_BUS) if m[0] != SubaruMsg.ES_Distance] + \
+            [[SubaruMsg.Brake_Pedal_Hybrid, SUBARU_CAM_BUS]]
+
+  def _cancel_msg(self, brake_pressed, brake_switch):
+    values = {"Brake_Pressed": brake_pressed, "Brake_Switch": brake_switch}
+    return self.packer.make_can_msg_safety("Brake_Pedal_Hybrid", SUBARU_CAM_BUS, values)
+
+  def test_cancel_message(self):
+    # only a full brake press may go to EyeSight, engaged or not, and only while moving
+    for moving in (True, False):
+      self._rx(self._speed_msg(1 if moving else 0))
+      for controls_allowed in (True, False):
+        self.safety.set_controls_allowed(controls_allowed)
+        for brake_pressed in (0, 1):
+          for brake_switch in (0, 1):
+            should_tx = moving and brake_pressed == 1 and brake_switch == 1
+            self.assertEqual(should_tx, self._tx(self._cancel_msg(brake_pressed, brake_switch)))
 
   def _user_brake_msg(self, brake):
     values = {"Brake": brake}
