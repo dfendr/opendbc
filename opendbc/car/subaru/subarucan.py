@@ -26,6 +26,15 @@ def create_steering_status(packer):
   return packer.make_can_msg("ES_LKAS_State", 0, {})
 
 
+def create_brake_pedal_hybrid(packer, brake_pedal_msg):
+  # EyeSight cancels cruise when it sees the brake pressed
+  values = {"Signal1": brake_pedal_msg["Signal1"]}
+  values["COUNTER"] = (brake_pedal_msg["COUNTER"] + 1) % 0x10
+  values["Brake_Pressed"] = 1
+  values["Brake_Switch"] = 1
+  return packer.make_can_msg("Brake_Pedal_Hybrid", CanBus.camera, values)
+
+
 def create_es_distance(packer, frame, es_distance_msg, bus, pcm_cancel_cmd, long_enabled = False, brake_cmd = False, cruise_throttle = 0):
   values = {s: es_distance_msg[s] for s in [
     "CHECKSUM",
