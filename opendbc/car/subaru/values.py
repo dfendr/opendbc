@@ -56,6 +56,7 @@ class SubaruSafetyFlags(IntFlag):
   GEN2 = 1
   LONG = 2
   PREGLOBAL_REVERSED_DRIVER_TORQUE = 4
+  HYBRID = 16
 
 
 class SubaruFlags(IntFlag):

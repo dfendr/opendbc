@@ -31,6 +31,9 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     ret.gasPressed = throttle_msg["Throttle_Pedal"] > 1e-5
     if self.CP.flags & SubaruFlags.PREGLOBAL:
       ret.brakePressed = cp.vl["Brake_Pedal"]["Brake_Pedal"] > 0
+    elif self.CP.flags & SubaruFlags.HYBRID:
+      # Brake_Status->Brake is always zero on hybrids
+      ret.brakePressed = cp_alt.vl["Brake_Hybrid"]["Brake"] == 1
     else:
       cp_brakes = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
       ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
@@ -89,13 +92,16 @@ class CarState(CarStateBase, MadsCarState, SnGCarState):
     cp_cruise = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
     cp_es_brake = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp_cam
 
-    if self.CP.flags & (SubaruFlags.HYBRID | SubaruFlags.LKAS_ANGLE):
+    if self.CP.flags & SubaruFlags.HYBRID:
+      # CruiseControl is missing on hybrids. Cruise_Status_2 comes from the hybrid powertrain, not EyeSight
+      ret.cruiseState.enabled = cp_alt.vl["Cruise_Status_2"]["Cruise_Activated"] != 0
+      ret.cruiseState.available = cp_cam.vl["ES_DashStatus"]['Cruise_On'] != 0
+    elif self.CP.flags & SubaruFlags.LKAS_ANGLE:
       # ES_DashStatus->Cruise_Activated_Dash is likely intended for the dash display only, as it falls
-      # during user gas override and at standstill. ES_Status is missing on hybrid, so we use ES_Brake instead
+      # during user gas override and at standstill, so we use ES_Brake instead
 
       # TODO: ES_Brake->Cruise_Activated has been seen staying high when Crosstrek 2025 angle LKAS user pressed
-      #  brake while engaged at a stop. ES_Status and ES_DashStatus->Signal7 correctly fell, but is either missing or
-      #  always zero on hybrids. Probably need to split angle & hybrid. 0x27 and 0x225 on hybrids may work for them.
+      #  brake while engaged at a stop. ES_Status and ES_DashStatus->Signal7 correctly fell
       ret.cruiseState.enabled = cp_es_brake.vl["ES_Brake"]['Cruise_Activated'] != 0
       ret.cruiseState.available = cp_cam.vl["ES_DashStatus"]['Cruise_On'] != 0
     else:
