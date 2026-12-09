@@ -339,6 +339,13 @@ typedef struct {
   bool hyundai_acc_main_on_tx;
   uint32_t hyundai_acc_main_on_mismatches;
 
+  // hybrids: the car's last two frames that openpilot resends to EyeSight
+  // [0] latest, [1] previous; valid once received
+  bool subaru_brake_pedal_valid[2];
+  bool subaru_body_info_valid[2];
+  uint8_t subaru_brake_pedal[2][8];
+  uint8_t subaru_body_info[2][8];
+
   bool tesla_stock_aeb;
   // Only rising edges while controls are not allowed are considered for these systems:
   // TODO: Only LKAS (non-emergency) is currently supported since we've only seen it

@@ -18,6 +18,7 @@ BO_ 327 Brake_Pedal_Hybrid: 3 XXX
 BO_ 360 Throttle_Hybrid: 8 XXX
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|255] "" XXX
  SG_ COUNTER : 8|4@1+ (1,0) [0|15] "" XXX
+ SG_ Brake : 12|2@1+ (1,0) [0|3] "" XXX
  SG_ Throttle_Pedal : 32|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 550 Brake_Hybrid: 8 XXX
@@ -26,4 +27,5 @@ BO_ 550 Brake_Hybrid: 8 XXX
 
 CM_ SG_ 327 Brake_Pressed "Tracks the brake pedal; reaches EyeSight on bus 2";
 
-VAL_ 295 Gear 0 "P" 1 "R" 3 "D";
+VAL_ 295 Gear 0 "P" 1 "R" 2 "N" 3 "D" 4 "B";
+CM_ SG_ 360 Brake "Driver brake pedal switch, 0 or 3. Earlier than Brake_Hybrid.Brake";

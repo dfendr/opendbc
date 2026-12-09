@@ -31,8 +31,15 @@
 // hybrid powertrain bus
 #define MSG_SUBARU_Cruise_Status_2       0x27U
 #define MSG_SUBARU_Throttle_Hybrid       0x168U
-#define MSG_SUBARU_Brake_Hybrid          0x226U
 #define MSG_SUBARU_Brake_Pedal_Hybrid    0x147U
+#define MSG_SUBARU_BodyInfo              0x3acU
+
+// driver brake bits in the two frames hybrids resend to EyeSight
+#define SUBARU_BRAKE_PEDAL_BRAKE_BYTE    1U
+#define SUBARU_BRAKE_PEDAL_BRAKE_MASK    0x30U
+#define SUBARU_BODY_INFO_BRAKE_BYTE      6U
+#define SUBARU_BODY_INFO_BRAKE_MASK      0x40U
+#define SUBARU_HYBRID_FRAMES             2U
 
 #define MSG_SUBARU_ES_LKAS               0x122U
 #define MSG_SUBARU_ES_Distance           0x221U
@@ -66,13 +73,14 @@
   {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 // Hybrids have no CruiseControl, and Throttle and Brake_Status are always zero.
-// Brake_Hybrid has no checksum or counter
+// Brake_Pedal_Hybrid and BodyInfo are the car frames resent to EyeSight
 #define SUBARU_HYBRID_RX_CHECKS                                                                                                                                       \
   {.msg = {{MSG_SUBARU_Steering_Torque, SUBARU_MAIN_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
   {.msg = {{MSG_SUBARU_Wheel_Speeds,    SUBARU_MAIN_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
   {.msg = {{MSG_SUBARU_Cruise_Status_2, SUBARU_ALT_BUS,  8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                    \
   {.msg = {{MSG_SUBARU_Throttle_Hybrid, SUBARU_ALT_BUS,  8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
-  {.msg = {{MSG_SUBARU_Brake_Hybrid,    SUBARU_ALT_BUS,  8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},       \
+  {.msg = {{MSG_SUBARU_Brake_Pedal_Hybrid, SUBARU_MAIN_BUS, 3, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                  \
+  {.msg = {{MSG_SUBARU_BodyInfo,        SUBARU_MAIN_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
   {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
   {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},                                     \
 
@@ -91,6 +99,48 @@ static uint32_t subaru_compute_checksum(const CANPacket_t *msg) {
     checksum += (uint8_t)msg->data[i];
   }
   return checksum;
+}
+
+// keep the car's last two frames; a copy may match either:
+// a new car frame can land before openpilot's copy goes out
+static void subaru_hybrid_store_stock(const CANPacket_t *msg, uint8_t stock[SUBARU_HYBRID_FRAMES][8], bool valid[SUBARU_HYBRID_FRAMES]) {
+  uint32_t len = GET_LEN(msg);
+  for (uint32_t i = 0U; i < len; i++) {
+    stock[1][i] = stock[0][i];
+    stock[0][i] = msg->data[i];
+  }
+  valid[1] = valid[0];
+  valid[0] = true;
+}
+
+// every byte from first_byte on equals the car's, except free_byte
+static bool subaru_hybrid_same_except(const CANPacket_t *msg, const uint8_t *stock, uint32_t first_byte, uint32_t free_byte) {
+  bool same = true;
+  uint32_t len = GET_LEN(msg);
+  for (uint32_t i = first_byte; i < len; i++) {
+    if ((i != free_byte) && (msg->data[i] != stock[i])) {
+      same = false;
+    }
+  }
+  return same;
+}
+
+// A resent brake frame equals a car frame, except brake bits may be
+// set, and only while moving: at a stop EyeSight would release its hold.
+// Example: 0x147 byte 1 0x0a becomes 0x3a, brake bits set
+static bool subaru_hybrid_brake_ok(const CANPacket_t *msg, const uint8_t *stock, uint32_t brake_byte, uint8_t brake_mask) {
+  uint8_t sent = msg->data[brake_byte];
+  uint8_t car = stock[brake_byte];
+  bool brake_added = (sent != car) && (sent == (car | brake_mask));
+  bool brake_ok = (sent == car) || (brake_added && safety.vehicle_moving);
+  return brake_ok && subaru_hybrid_same_except(msg, stock, 1U, brake_byte);
+}
+
+static bool subaru_hybrid_brake_violation(const CANPacket_t *msg, const uint8_t stock[SUBARU_HYBRID_FRAMES][8], const bool valid[SUBARU_HYBRID_FRAMES],
+                                          uint32_t brake_byte, uint8_t brake_mask) {
+  bool ok = (valid[0] && subaru_hybrid_brake_ok(msg, stock[0], brake_byte, brake_mask)) ||
+            (valid[1] && subaru_hybrid_brake_ok(msg, stock[1], brake_byte, brake_mask));
+  return !ok || (subaru_get_checksum(msg) != subaru_compute_checksum(msg));
 }
 
 static void subaru_rx_hook(const CANPacket_t *msg) {
@@ -131,12 +181,18 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
       safety.acc_main_on = GET_BIT(msg, 49U);
     }
 
-    if (msg_matches(msg, MSG_SUBARU_Brake_Hybrid, SUBARU_ALT_BUS)) {
-      safety.brake_pressed = GET_BIT(msg, 37U);
+    // brake pedal switch: checksummed, and earlier than Brake_Hybrid
+    if (msg_matches(msg, MSG_SUBARU_Throttle_Hybrid, SUBARU_ALT_BUS)) {
+      safety.brake_pressed = ((msg->data[1] >> 4) & 0x3U) != 0U;
+      safety.gas_pressed = msg->data[4] != 0U;
     }
 
-    if (msg_matches(msg, MSG_SUBARU_Throttle_Hybrid, SUBARU_ALT_BUS)) {
-      safety.gas_pressed = msg->data[4] != 0U;
+    if (msg_matches(msg, MSG_SUBARU_Brake_Pedal_Hybrid, SUBARU_MAIN_BUS)) {
+      subaru_hybrid_store_stock(msg, safety.subaru_brake_pedal, safety.subaru_brake_pedal_valid);
+    }
+
+    if (msg_matches(msg, MSG_SUBARU_BodyInfo, SUBARU_MAIN_BUS)) {
+      subaru_hybrid_store_stock(msg, safety.subaru_body_info, safety.subaru_body_info_valid);
     }
   } else {
     // enter controls on rising edge of ACC, exit controls on ACC off
@@ -159,6 +215,8 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
 static bool subaru_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits SUBARU_STEERING_LIMITS      = SUBARU_STEERING_LIMITS_GENERATOR(2047, 50, 70);
   const TorqueSteeringLimits SUBARU_GEN2_STEERING_LIMITS = SUBARU_STEERING_LIMITS_GENERATOR(1500, 35, 50);
+  // hybrid EPS gives ~0.4 of the command; faults just above 3200
+  const TorqueSteeringLimits SUBARU_HYBRID_STEERING_LIMITS = SUBARU_STEERING_LIMITS_GENERATOR(3200, 50, 70);
 
   const LongitudinalLimits SUBARU_LONG_LIMITS = {
     .min_gas = 808,       // appears to be engine braking
@@ -179,8 +237,12 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 
     bool steer_req = GET_BIT(msg, 29U);
 
-    const TorqueSteeringLimits limits = safety_setup.subaru_gen2 ? SUBARU_GEN2_STEERING_LIMITS : SUBARU_STEERING_LIMITS;
-    violation = steer_torque_cmd_checks(desired_torque, steer_req, limits);
+    if (safety_setup.subaru_hybrid) {
+      violation = steer_torque_cmd_checks(desired_torque, steer_req, SUBARU_HYBRID_STEERING_LIMITS);
+    } else {
+      const TorqueSteeringLimits limits = safety_setup.subaru_gen2 ? SUBARU_GEN2_STEERING_LIMITS : SUBARU_STEERING_LIMITS;
+      violation = steer_torque_cmd_checks(desired_torque, steer_req, limits);
+    }
   }
 
   // check es_distance cruise_throttle limits
@@ -193,11 +255,15 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
     violation = (cruise_throttle != (uint32_t)SUBARU_LONG_LIMITS.inactive_gas) || !cruise_cancel;
   }
 
-  // hybrids cancel cruise by showing EyeSight a brake press: only allow that,
-  // and only while moving: at a stop EyeSight would release its hold
+  // hybrids cancel cruise by showing EyeSight a brake press in both frames
   if (msg->addr == MSG_SUBARU_Brake_Pedal_Hybrid) {
-    bool brake_pressed = GET_BIT(msg, 12U) && GET_BIT(msg, 13U);
-    violation = !brake_pressed || !safety.vehicle_moving;
+    violation = subaru_hybrid_brake_violation(msg, safety.subaru_brake_pedal, safety.subaru_brake_pedal_valid,
+                                              SUBARU_BRAKE_PEDAL_BRAKE_BYTE, SUBARU_BRAKE_PEDAL_BRAKE_MASK);
+  }
+
+  if (msg->addr == MSG_SUBARU_BodyInfo) {
+    violation = subaru_hybrid_brake_violation(msg, safety.subaru_body_info, safety.subaru_body_info_valid,
+                                              SUBARU_BODY_INFO_BRAKE_BYTE, SUBARU_BODY_INFO_BRAKE_MASK);
   }
 
   if (violation) {
@@ -224,10 +290,12 @@ static safety_config subaru_init(uint16_t param) {
     SUBARU_STOP_AND_GO_TX_MSGS
   };
 
-  // hybrids have no ES_Distance: cancel with a brake press to EyeSight
+  // hybrids have no ES_Distance. The car's Brake_Pedal_Hybrid and BodyInfo
+  // are blocked from EyeSight and resent; a brake bit there cancels cruise
   static const CanMsg SUBARU_HYBRID_TX_MSGS[] = {
     SUBARU_BASE_TX_MSGS(SUBARU_MAIN_BUS, MSG_SUBARU_ES_LKAS)
-    {MSG_SUBARU_Brake_Pedal_Hybrid, SUBARU_CAM_BUS, 3, .check_relay = false},
+    {MSG_SUBARU_Brake_Pedal_Hybrid, SUBARU_CAM_BUS, 3, .check_relay = true},
+    {MSG_SUBARU_BodyInfo,           SUBARU_CAM_BUS, 8, .check_relay = true},
   };
 
   const uint16_t SUBARU_PARAM_GEN2 = 1;

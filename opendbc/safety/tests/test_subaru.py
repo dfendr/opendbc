@@ -20,6 +20,7 @@ class SubaruMsg(enum.IntEnum):
   ES_LKAS_State     = 0x322
   ES_Infotainment   = 0x323
   Brake_Pedal_Hybrid = 0x147
+  BodyInfo          = 0x3ac
 
 
 SUBARU_MAIN_BUS = 0
@@ -125,37 +126,149 @@ class TestSubaruGen1TorqueStopAndGoSafety(TestSubaruGen1TorqueStockLongitudinalS
 class TestSubaruGen1HybridTorqueSafety(TestSubaruTorqueSafetyBase):
   DBC = "subaru_global_2020_hybrid_generated"
   SAFETY_PARAM = SubaruSafetyFlags.HYBRID
+  MAX_TORQUE_LOOKUP = [0], [3200]
 
-  # no ES_Distance: cancel with a brake press to EyeSight
+  # no ES_Distance: the car's brake frames are blocked from EyeSight and resent,
+  # brake bits set to cancel cruise
+  RESENT = (SubaruMsg.Brake_Pedal_Hybrid, SubaruMsg.BodyInfo)
   TX_MSGS = [m for m in lkas_tx_msgs(SUBARU_MAIN_BUS) if m[0] != SubaruMsg.ES_Distance] + \
-            [[SubaruMsg.Brake_Pedal_Hybrid, SUBARU_CAM_BUS]]
+            [[m, SUBARU_CAM_BUS] for m in RESENT]
+  RELAY_MALFUNCTION_ADDRS = {**TestSubaruSafetyBase.RELAY_MALFUNCTION_ADDRS, SUBARU_CAM_BUS: RESENT}
+  FWD_BLACKLISTED_ADDRS = {**fwd_blacklisted_addr(), SUBARU_MAIN_BUS: list(RESENT)}
 
-  def _cancel_msg(self, brake_pressed, brake_switch):
-    values = {"Brake_Pressed": brake_pressed, "Brake_Switch": brake_switch}
-    return self.packer.make_can_msg_safety("Brake_Pedal_Hybrid", SUBARU_CAM_BUS, values)
+  # (name, length, brake byte, brake mask, car signal values)
+  RESENT_MSGS = (
+    ("Brake_Pedal_Hybrid", 3, 1, 0x30, {"Signal1": 0x2aa}),
+    ("BodyInfo", 8, 6, 0x40, {"Signal1": 0xa5a5a, "DOOR_OPEN_FR": 1, "Signal2": 0x15555, "LOWBEAM": 1, "WIPERS": 1}),
+  )
 
-  def test_cancel_message(self):
-    # only a full brake press may go to EyeSight, engaged or not, and only while moving
-    for moving in (True, False):
-      self._rx(self._speed_msg(1 if moving else 0))
-      for controls_allowed in (True, False):
-        self.safety.set_controls_allowed(controls_allowed)
-        for brake_pressed in (0, 1):
-          for brake_switch in (0, 1):
-            should_tx = moving and brake_pressed == 1 and brake_switch == 1
-            self.assertEqual(should_tx, self._tx(self._cancel_msg(brake_pressed, brake_switch)))
+  def setUp(self):
+    self._brake = False
+    self._gas = 0
+    super().setUp()
+
+  def _car_frames(self):
+    # car frames with the brake off and on, a few counters
+    for name, length, brake_byte, brake_mask, values in self.RESENT_MSGS:
+      brake_sigs = ("Brake_Pressed", "Brake_Switch") if name == "Brake_Pedal_Hybrid" else ("BRAKE",)
+      for counter in (0, 5, 15):
+        for car_brake in (False, True):
+          _, dat, _ = self.packer.make_can_msg(name, SUBARU_MAIN_BUS, {**values, "COUNTER": counter, **dict.fromkeys(brake_sigs, car_brake)})
+          self.assertEqual(length, len(dat))
+          yield SubaruMsg[name], bytearray(dat), brake_byte, brake_mask
+
+  @staticmethod
+  def _checksum(addr, dat):
+    return (sum(dat[1:]) + (addr & 0xFF) + (addr >> 8)) & 0xFF
+
+  def _resend(self, addr, dat, fix_checksum=True):
+    dat = bytearray(dat)
+    if fix_checksum:
+      dat[0] = self._checksum(addr, dat)
+    return self._tx(common.make_msg(SUBARU_CAM_BUS, addr, len(dat), bytes(dat)))
+
+  def _rx_car(self, addr, dat, moving=True, reset=True):
+    if reset:
+      self._reset_safety_hooks()
+    self._rx(self._speed_msg(1 if moving else 0))
+    self.assertTrue(self._rx(common.make_msg(SUBARU_MAIN_BUS, addr, len(dat), bytes(dat))))
+
+  def test_resend_previous_frame(self):
+    # a copy of the latest or previous car frame passes, older ones don't
+    for addr, dat, _, _ in self._car_frames():
+      frames = []
+      for counter in range(3):
+        frame = bytearray(dat)
+        frame[1] = (frame[1] & 0xF0) | counter
+        frame[0] = self._checksum(addr, frame)
+        frames.append(frame)
+      self._rx_car(addr, frames[0])
+      self._rx_car(addr, frames[1], reset=False)
+      self.assertTrue(self._resend(addr, frames[0]))
+      self.assertTrue(self._resend(addr, frames[1]))
+      self._rx_car(addr, frames[2], reset=False)
+      self.assertFalse(self._resend(addr, frames[0]))
+      self.assertTrue(self._resend(addr, frames[1]))
+      self.assertTrue(self._resend(addr, frames[2]))
+
+  def test_resend_needs_car_frame(self):
+    for addr, dat, _, _ in self._car_frames():
+      self._reset_safety_hooks()
+      self.assertFalse(self._resend(addr, dat))
+      self._rx_car(addr, dat)
+      self.assertTrue(self._resend(addr, dat))
+
+  def test_resend_brake_bits(self):
+    # brake bits may be set to cancel, engaged or not, only while moving; never cleared
+    for addr, dat, brake_byte, brake_mask in self._car_frames():
+      for moving in (True, False):
+        for controls_allowed in (True, False):
+          self._rx_car(addr, dat, moving)
+          self.safety.set_controls_allowed(controls_allowed)
+          car_brake = (dat[brake_byte] & brake_mask) == brake_mask
+          pressed, released = bytearray(dat), bytearray(dat)
+          pressed[brake_byte] |= brake_mask
+          released[brake_byte] &= ~brake_mask & 0xFF
+          self.assertEqual(moving or car_brake, self._resend(addr, pressed))
+          self.assertEqual(not car_brake and not (dat[brake_byte] & brake_mask), self._resend(addr, released))
+
+  def test_resend_other_bits(self):
+    # every other bit must match the car's frame, counter included
+    for addr, dat, brake_byte, brake_mask in self._car_frames():
+      self._rx_car(addr, dat)
+      for bit in range(8, len(dat) * 8):
+        byte, mask = bit // 8, 1 << (bit % 8)
+        if byte == brake_byte and mask & brake_mask:
+          continue
+        changed = bytearray(dat)
+        changed[byte] ^= mask
+        self.assertFalse(self._resend(addr, changed), (hex(addr), bit))
+      self.assertTrue(self._resend(addr, dat))
+
+  def test_resend_checksum(self):
+    for addr, dat, _, _ in self._car_frames():
+      self._rx_car(addr, dat)
+      dat[0] = self._checksum(addr, dat)
+      for checksum in range(256):
+        changed = bytearray(dat)
+        changed[0] = checksum
+        self.assertEqual(checksum == dat[0], self._resend(addr, changed, fix_checksum=False))
+
+  def test_resend_car_frame_bus(self):
+    # car frames only count from the main bus
+    for addr, dat, _, _ in self._car_frames():
+      self._reset_safety_hooks()
+      for bus in (SUBARU_ALT_BUS, SUBARU_CAM_BUS):
+        self._rx(common.make_msg(bus, addr, len(dat), bytes(dat)))
+      self.safety.set_relay_malfunction(False)
+      self.assertFalse(self._resend(addr, dat))
+
+  # driver gas and the brake pedal switch share Throttle_Hybrid
+  def _throttle_hybrid_msg(self):
+    values = {"Brake": 3 if self._brake else 0, "Throttle_Pedal": self._gas}
+    return self.packer.make_can_msg_safety("Throttle_Hybrid", SUBARU_ALT_BUS, values)
 
   def _user_brake_msg(self, brake):
-    values = {"Brake": brake}
-    return self.packer.make_can_msg_safety("Brake_Hybrid", SUBARU_ALT_BUS, values)
+    self._brake = brake
+    return self._throttle_hybrid_msg()
 
   def _user_gas_msg(self, gas):
-    values = {"Throttle_Pedal": gas}
-    return self.packer.make_can_msg_safety("Throttle_Hybrid", SUBARU_ALT_BUS, values)
+    self._gas = gas
+    return self._throttle_hybrid_msg()
 
   def _pcm_status_msg(self, enable):
     values = {"Cruise_Activated": enable}
     return self.packer.make_can_msg_safety("Cruise_Status_2", SUBARU_ALT_BUS, values)
+
+  def test_brake_switch_values(self):
+    # any switch value is a press; Brake_Hybrid is ignored
+    self._rx(self.packer.make_can_msg_safety("Brake_Hybrid", SUBARU_ALT_BUS, {"Brake": 1}))
+    self.assertFalse(self.safety.get_brake_pressed_prev())
+    for value in (1, 2, 3):
+      self._rx(self.packer.make_can_msg_safety("Throttle_Hybrid", SUBARU_ALT_BUS, {"Brake": value}))
+      self.assertTrue(self.safety.get_brake_pressed_prev())
+      self._rx(self.packer.make_can_msg_safety("Throttle_Hybrid", SUBARU_ALT_BUS, {"Brake": 0}))
+      self.assertFalse(self.safety.get_brake_pressed_prev())
 
   def test_acc_main_from_dash(self):
     # cruise main comes from EyeSight's dash message
