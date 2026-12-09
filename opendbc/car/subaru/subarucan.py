@@ -26,13 +26,25 @@ def create_steering_status(packer):
   return packer.make_can_msg("ES_LKAS_State", 0, {})
 
 
-def create_brake_pedal_hybrid(packer, brake_pedal_msg):
-  # EyeSight cancels cruise when it sees the brake pressed
-  values = {"Signal1": brake_pedal_msg["Signal1"]}
-  values["COUNTER"] = (brake_pedal_msg["COUNTER"] + 1) % 0x10
-  values["Brake_Pressed"] = 1
-  values["Brake_Switch"] = 1
+def create_brake_pedal_hybrid(packer, brake_pedal_msg, brake):
+  # the car's frame, resent to EyeSight; brake cancels cruise
+  values = {s: brake_pedal_msg[s] for s in ("COUNTER", "Brake_Pressed", "Brake_Switch", "Signal1")}
+  if brake:
+    values["Brake_Pressed"] = 1
+    values["Brake_Switch"] = 1
   return packer.make_can_msg("Brake_Pedal_Hybrid", CanBus.camera, values)
+
+
+def create_body_info(packer, body_info_msg, brake):
+  # the car's frame, resent to EyeSight; brake cancels cruise
+  values = {s: body_info_msg[s] for s in (
+    "COUNTER", "Signal1", "DOOR_OPEN_FL", "DOOR_OPEN_FR", "DOOR_OPEN_RL", "DOOR_OPEN_RR", "DOOR_OPEN_TRUNK",
+    "Signal2", "BRAKE", "Signal3", "DASH_BTN_LIGHTS", "LOWBEAM", "HIGHBEAM", "Signal4", "FOG_LIGHTS",
+    "Signal5", "WIPERS", "Signal6",
+  )}
+  if brake:
+    values["BRAKE"] = 1
+  return packer.make_can_msg("BodyInfo", CanBus.camera, values)
 
 
 def create_es_distance(packer, frame, es_distance_msg, bus, pcm_cancel_cmd, long_enabled = False, brake_cmd = False, cruise_throttle = 0):

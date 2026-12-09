@@ -105,6 +105,16 @@ class CarController(CarControllerBase):
         if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:
           can_sends.append(subarucan.create_es_infotainment(self.packer, self.frame // 10, CS.es_infotainment_msg, hud_control.visualAlert))
 
+      if self.CP.flags & SubaruFlags.HYBRID:
+        # panda blocks these car frames from EyeSight; resend each one.
+        # Cancel sets the brake bits in both, even while EyeSight brakes.
+        # Not at a stop: EyeSight would release its hold and the car creeps
+        brake = pcm_cancel_cmd and not CS.out.standstill
+        if CS.brake_pedal_hybrid_new:
+          can_sends.append(subarucan.create_brake_pedal_hybrid(self.packer, CS.brake_pedal_hybrid_msg, brake))
+        if CS.body_info_new:
+          can_sends.append(subarucan.create_body_info(self.packer, CS.body_info_msg, brake))
+
       if self.CP.openpilotLongitudinalControl:
         if self.frame % 5 == 0:
           can_sends.append(subarucan.create_es_status(self.packer, self.frame // 5, CS.es_status_msg,
@@ -117,13 +127,10 @@ class CarController(CarControllerBase):
                                                         self.CP.openpilotLongitudinalControl, cruise_brake > 0, cruise_throttle))
       else:
         if pcm_cancel_cmd:
+          # hybrids cancel through the resent frames above
           if not (self.CP.flags & SubaruFlags.HYBRID):
             bus = CanBus.alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else CanBus.main
             can_sends.append(subarucan.create_es_distance(self.packer, CS.es_distance_msg["COUNTER"] + 1, CS.es_distance_msg, bus, pcm_cancel_cmd))
-          elif self.frame % 2 == 0 and not CS.out.standstill:
-            # hybrids: fake a brake press to EyeSight, at its 50 Hz rate
-            # not stopped: EyeSight would release its hold and the car creeps
-            can_sends.append(subarucan.create_brake_pedal_hybrid(self.packer, CS.brake_pedal_hybrid_msg))
 
       if self.CP.flags & SubaruFlags.DISABLE_EYESIGHT:
         # Tester present (keeps eyesight disabled)

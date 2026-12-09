@@ -26,14 +26,17 @@ class CarState(CarStateBase):
     if self.CP.flags & SubaruFlags.PREGLOBAL:
       ret.brakePressed = cp.vl["Brake_Pedal"]["Brake_Pedal"] > 0
     elif self.CP.flags & SubaruFlags.HYBRID:
-      # Brake_Status->Brake is always zero on hybrids
-      ret.brakePressed = cp_alt.vl["Brake_Hybrid"]["Brake"] == 1
+      # Brake_Status->Brake is always zero on hybrids. The pedal switch is checksummed and earlier than Brake_Hybrid
+      ret.brakePressed = cp_alt.vl["Throttle_Hybrid"]["Brake"] != 0
     else:
       cp_brakes = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
       ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
 
     cp_es_distance = cp_alt if self.CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID) else cp_cam
-    if not (self.CP.flags & SubaruFlags.HYBRID):
+    if self.CP.flags & SubaruFlags.HYBRID:
+      # no ES_Distance on hybrids
+      ret.accFaulted = cp_cam.vl["ES_DashStatus"]["Cruise_Fault"] == 1
+    else:
       eyesight_fault = bool(cp_es_distance.vl["ES_Distance"]["Cruise_Fault"])
 
       # if openpilot is controlling long, an eyesight fault is a non-critical fault. otherwise it's an ACC fault
@@ -127,20 +130,24 @@ class CarState(CarStateBase):
       self.es_lkas_state_msg = copy.copy(cp_cam.vl["ES_LKAS_State"])
       self.es_brake_msg = copy.copy(cp_es_brake.vl["ES_Brake"])
 
-      # TODO: Hybrid cars don't have ES_Distance, need a replacement
-      if not (self.CP.flags & SubaruFlags.HYBRID):
-        # 8 is known AEB, there are a few other values related to AEB we ignore
-        ret.stockAeb = (cp_es_distance.vl["ES_Brake"]["AEB_Status"] == 8) and \
-                       (cp_es_distance.vl["ES_Brake"]["Brake_Pressure"] != 0)
+      # 8 is known AEB, there are a few other values related to AEB we ignore
+      ret.stockAeb = (cp_es_brake.vl["ES_Brake"]["AEB_Status"] == 8) and \
+                     (cp_es_brake.vl["ES_Brake"]["Brake_Pressure"] != 0)
 
+      # Hybrid cars don't have ES_Distance, ES_Status or CruiseControl
+      if not (self.CP.flags & SubaruFlags.HYBRID):
         self.es_status_msg = copy.copy(cp_es_brake.vl["ES_Status"])
         self.cruise_control_msg = copy.copy(cp_cruise.vl["CruiseControl"])
 
     if not (self.CP.flags & SubaruFlags.HYBRID):
       self.es_distance_msg = copy.copy(cp_es_distance.vl["ES_Distance"])
     else:
-      # copied to EyeSight with the brake set to cancel cruise
+      # resent to EyeSight, brake bits set to cancel cruise
       self.brake_pedal_hybrid_msg = copy.copy(cp.vl["Brake_Pedal_Hybrid"])
+      self.body_info_msg = copy.copy(cp.vl["BodyInfo"])
+      # new car frames this update; only those are resent
+      self.brake_pedal_hybrid_new = len(cp.vl_all["Brake_Pedal_Hybrid"]["COUNTER"]) > 0
+      self.body_info_new = len(cp.vl_all["BodyInfo"]["COUNTER"]) > 0
 
     self.es_dashstatus_msg = copy.copy(cp_cam.vl["ES_DashStatus"])
     if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:

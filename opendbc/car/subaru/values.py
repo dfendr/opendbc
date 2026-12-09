@@ -26,6 +26,9 @@ class CarControllerParams:
     elif CP.carFingerprint == CAR.SUBARU_IMPREZA_2020:
       self.STEER_DELTA_UP = 35
       self.STEER_MAX = 1439
+    elif CP.carFingerprint == CAR.SUBARU_CROSSTREK_HYBRID:
+      # hybrid EPS gives ~0.4 of the command; faults just above 3200
+      self.STEER_MAX = 3200
     else:
       self.STEER_MAX = 2047
 
@@ -160,7 +163,7 @@ class CAR(Platforms):
   SUBARU_CROSSTREK_HYBRID = SubaruPlatformConfig(
     [SubaruCarDocs("Subaru Crosstrek Hybrid 2020", car_parts=CarParts.common([CarHarness.subaru_b]))],
     CarSpecs(wheelbase=2.67, steerRatio=17),
-    flags=SubaruFlags.HYBRID,
+    flags=SubaruFlags.HYBRID | SubaruFlags.STEER_RATE_LIMITED,
   )
   SUBARU_FORESTER = SubaruPlatformConfig(
     [SubaruCarDocs("Subaru Forester 2019-21", "All")],
